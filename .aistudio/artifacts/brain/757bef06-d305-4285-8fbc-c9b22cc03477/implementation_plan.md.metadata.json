@@ -1,0 +1,6 @@
+{
+  "summary":  "Implementation plan for Maldet Console, a dark precision web GUI with a real Express backend for running on-demand and recent file scans with Linux Malware Detect (LMD / maldet) on headless Ubuntu servers, including effort estimates, visual design system, security safeguards, and host-detection behavior.",
+  "updatedAt":  "2026-12-27T12:31:29.615550473Z",
+  "requestFeedback":  true,
+  "userFacing":  true
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Maldet Console",
+  "description": "Dark precision web console with an Express backend for running on-demand and recent file scans with Linux Malware Detect (maldet) on Ubuntu servers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
