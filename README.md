@@ -14,7 +14,7 @@ On startup, Maldet-Web-GUI opens a welcome popup displaying the official `maldet
 ## Features
 
 - **Run Scan** — Launch on-demand (`-a`) and recent-file (`-r`) scans with live CLI preview and runtime `-co` overrides.
-- **Active Scan** — Stream live `stdout`/`stderr` output, elapsed timer, indeterminate progress bar, stop button, background/cron `maldet` process detection (`pgrep`), and session job history.
+- **Active Scan** — Stream live `stdout`/`stderr` output, elapsed timer, PID, stop button, background/cron `maldet` process detection (`pgrep`), and session job history.
 - **Scan Reports** — Browse and search legacy and TSV session reports, inspect details, and run `--quarantine`, `--clean`, or `--restore`.
 - **Quarantine** — View isolated files and companion `.info` metadata, restore false positives, permanently delete single items, or run typed-confirmation `PURGE` (`--purge`).
 - **Monitor & Updates** — Start/reload/stop real-time `inotify` monitoring (`users` or custom paths), update signatures (`--update-sigs`) or LMD version (`--update-ver`), and submit samples via `--checkout` (with typed confirmation).
@@ -161,6 +161,14 @@ Runs `vite build` followed by `node server.ts`.
    - Click **Start App** to enter the console.
 3. Click **Host Setup & Repo** at the bottom of the left sidebar anytime to reopen the Welcome popup.
 4. Use the sidebar sections to launch scans, monitor live output, inspect reports, manage quarantined files, control `inotify` monitoring, update signatures, manage cron schedules, edit `conf.maldet` / ignore lists, and search `event_log`.
+
+GUI-started scans remain managed while navigating the interface, and their
+**Stop Scan** button targets only that scan and its subprocesses. They may not
+survive a GUI server restart. Existing detached and cron scans are displayed
+separately and cannot be stopped through this button. On Linux, Stop sends
+SIGTERM to the scan's isolated process group and escalates to SIGKILL after
+five seconds if needed. Separately running services such as the ClamAV daemon
+are not signaled and may continue work already handed to them.
 
 ---
 

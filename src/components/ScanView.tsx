@@ -35,7 +35,6 @@ export function ScanView({
   const [mode, setMode] = useState<ScanMode>('recent');
   const [targetPath, setTargetPath] = useState(defaultPath);
   const [recentDays, setRecentDays] = useState('7');
-  const [background, setBackground] = useState(false);
   const [useClamscan, setUseClamscan] = useState(false);
   const [useYara, setUseYara] = useState(false);
   const [alertOnly, setAlertOnly] = useState(true);
@@ -49,18 +48,18 @@ export function ScanView({
       mode,
       targetPath: targetPath.trim() || defaultPath,
       recentDays: validDays ? parsedDays : 7,
-      background,
+      background: false,
       useClamscan,
       useYara,
       alertOnly,
     }),
-    [mode, targetPath, defaultPath, validDays, parsedDays, background, useClamscan, useYara, alertOnly],
+    [mode, targetPath, defaultPath, validDays, parsedDays, useClamscan, useYara, alertOnly],
   );
 
   const maldetBinLabel = environment?.maldetPath ?? 'maldet';
   const commandPreview = useMemo(
-    () => buildCommandPreview(payload, maldetBinLabel, !environment?.isRoot),
-    [payload, maldetBinLabel, environment?.isRoot],
+    () => buildCommandPreview(payload, maldetBinLabel, false),
+    [payload, maldetBinLabel],
   );
   const argsPreview = useMemo(() => buildMaldetArgs(payload), [payload]);
 
@@ -364,21 +363,6 @@ export function ScanView({
                 <label className="flex items-start gap-2.5 text-sm text-[#CBD5E1] cursor-pointer">
                   <input
                     type="checkbox"
-                    checked={background}
-                    onChange={(e) => setBackground(e.target.checked)}
-                    className="mt-1 h-4 w-4 rounded border-[#324461] bg-[#0B0F17] accent-[#38BDF8]"
-                  />
-                  <span>
-                    <span className="block font-medium text-[#E5E9F0]">Background mode</span>
-                    <span className="block text-xs text-[#8B98AD]">
-                      Add <code className="font-mono">-b</code> for large trees
-                    </span>
-                  </span>
-                </label>
-
-                <label className="flex items-start gap-2.5 text-sm text-[#CBD5E1] cursor-pointer">
-                  <input
-                    type="checkbox"
                     checked={useClamscan}
                     onChange={(e) => setUseClamscan(e.target.checked)}
                     className="mt-1 h-4 w-4 rounded border-[#324461] bg-[#0B0F17] accent-[#38BDF8]"
@@ -438,7 +422,7 @@ export function ScanView({
               <div className="flex items-center justify-between text-[#8B98AD]">
                 <span>Execution mode</span>
                 <span className="font-mono text-[#CBD5E1]">
-                  {background ? 'background (-b)' : 'foreground'}
+                  GUI-managed
                 </span>
               </div>
               <div className="flex items-center justify-between text-[#8B98AD]">
@@ -486,7 +470,7 @@ export function ScanView({
               {hasRunningScan
                 ? 'Open Active Scan to inspect live output or stop the running job.'
                 : maldetReady
-                  ? 'Executed directly via exec/spawn without shell interpolation. Paths are verified against MALDET_ALLOWED_ROOTS.'
+                  ? 'Runs while you navigate the GUI; it may not survive a server restart. Paths are checked against MALDET_ALLOWED_ROOTS.'
                   : 'Copy the generated command to run via SSH, or install maldet using the Ubuntu Setup guide.'}
             </p>
           </div>

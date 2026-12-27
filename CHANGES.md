@@ -27,6 +27,14 @@ on this host; they are outside this repository.
 - [README.md](./README.md): documented public-scan paths and report support.
 - [tests/public-scan-data.test.ts](./tests/public-scan-data.test.ts): added
   an integration test for public directories, reports, quarantine, and logs.
+- [server.ts](./server.ts), [src/server/processGroups.ts](./src/server/processGroups.ts),
+  and [src/components/ActivityView.tsx](./src/components/ActivityView.tsx):
+  show the GUI-managed scan PID and stop its isolated process group, waiting
+  for it to exit and escalating to SIGKILL after five seconds if needed.
+  GUI scans no longer use Maldet's detached `-b` mode and may not survive a
+  server restart. Detached cron and external scans are not controlled.
+- [tests/managed-scan-stop.test.mjs](./tests/managed-scan-stop.test.mjs):
+  tests managed scan cancellation, stubborn workers, and unrelated processes.
 - [scripts/configure-maldet.mjs](./scripts/configure-maldet.mjs): added an
   opt-in setup and check tool for the tested Maldet 2.0.1 installation layout.
   [tests/configure-maldet.test.mjs](./tests/configure-maldet.test.mjs) tests

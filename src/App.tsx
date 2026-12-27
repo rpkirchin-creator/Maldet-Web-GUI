@@ -416,8 +416,8 @@ export default function App() {
         const result = await stopScan(NO_AUTH_TOKEN, jobId);
         setActiveJob(result.job);
         void refreshScans(true);
-      } catch {
-        pushToast('error', 'Unable to stop scan');
+      } catch (err) {
+        pushToast('error', 'Unable to stop scan', err instanceof Error ? err.message : 'Unknown error');
       } finally {
         setStoppingScan(false);
       }

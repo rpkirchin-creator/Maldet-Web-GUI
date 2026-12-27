@@ -7,6 +7,7 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
+import { isLiveGroupMember, listLiveGroupMembers, type ProcessIdentity } from './src/server/processGroups.ts';
 import { buildCommandPreview, buildMaldetArgs } from './src/shared/commandBuilder.ts';
 import type {
   ActiveScansResponse,
@@ -896,6 +897,19 @@ function validateScanPayload(body: unknown): { ok: true; payload: ScanRequestPay
 // Active scan job manager (single concurrent scan process to protect server I/O).
 let activeProcess: ChildProcess | null = null;
 let activeJob: ScanJob | null = null;
+let stopTimer: ReturnType<typeof setTimeout> | null = null;
+interface StopState {
+  process: ChildProcess;
+  job: ScanJob;
+  groupId: number;
+  members: ProcessIdentity[];
+  childClosed: boolean;
+  exitCode: number | null;
+  poller: ReturnType<typeof setInterval> | null;
+  escalation: ReturnType<typeof setTimeout> | null;
+  deadline: ReturnType<typeof setTimeout> | null;
+}
+let stopState: StopState | null = null;
 const jobHistory: ScanJob[] = [];
 
 function pushTail(target: string[], chunk: Buffer | string): void {
@@ -920,6 +934,52 @@ function recordCompletedJob(job: ScanJob): void {
   jobHistory.unshift(snapshot);
   if (jobHistory.length > MAX_STORED_JOBS) {
     jobHistory.length = MAX_STORED_JOBS;
+  }
+}
+
+function finishScan(proc: ChildProcess, job: ScanJob, code: number | null, error?: string): void {
+  if (job.status !== 'running') return;
+  if (stopState?.process === proc) {
+    if (stopState.poller) clearInterval(stopState.poller);
+    if (stopState.escalation) clearTimeout(stopState.escalation);
+    if (stopState.deadline) clearTimeout(stopState.deadline);
+    stopState = null;
+  }
+  if (stopTimer) clearTimeout(stopTimer);
+  stopTimer = null;
+  job.exitCode = code;
+  job.completedAt = new Date().toISOString();
+  job.status = error ? 'failed' : job.stopRequested ? 'stopped' : code === 0 ? 'completed' : 'failed';
+  job.errorMessage = error ?? (job.stopRequested
+    ? 'Stopped by administrator.'
+    : code === 0 ? null : `maldet exited with status code ${code}.`);
+  if (activeProcess === proc) activeProcess = null;
+  recordCompletedJob(job);
+}
+
+function refreshStoppingGroup(state: StopState): ProcessIdentity[] {
+  const current = listLiveGroupMembers(state.groupId);
+  if (current.length > 0 && !current.some((member) => state.members.some(
+    (previous) => previous.pid === member.pid && previous.startTime === member.startTime,
+  ))) {
+    throw new Error('Cannot verify that the remaining process group belongs to this scan.');
+  }
+  state.members = current;
+  if (current.length === 0 && state.childClosed) {
+    finishScan(state.process, state.job, state.exitCode);
+  }
+  return current;
+}
+
+function checkStoppingGroup(state: StopState): ProcessIdentity[] {
+  if (stopState !== state) return [];
+  try {
+    return refreshStoppingGroup(state);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unknown error';
+    console.error(`Unable to verify stopped scan: ${message}`);
+    finishScan(state.process, state.job, state.exitCode, `Unable to verify stopped scan: ${message}`);
+    return [];
   }
 }
 
@@ -1209,10 +1269,11 @@ app.post('/api/scans/validate', requireAuth, (req, res) => {
     res.status(400).json({ ok: false, error: result.error });
     return;
   }
+  const payload = { ...result.payload, background: false };
   res.json({
     ok: true,
-    args: buildMaldetArgs(result.payload),
-    commandPreview: buildCommandPreview(result.payload, 'maldet', true),
+    args: buildMaldetArgs(payload),
+    commandPreview: buildCommandPreview(payload, 'maldet', false),
     existsOnHost: fs.existsSync(result.payload.targetPath),
   });
 });
@@ -1233,7 +1294,14 @@ async function getExternalScanProcesses(): Promise<ExternalScanProcess[]> {
       const match = line.match(/^(\d+)\s+(.+)$/);
       if (!match) continue;
       const pid = Number.parseInt(match[1], 10);
-      if (ownPid !== null && pid === ownPid) continue;
+      if (pid === ownPid) continue;
+      if (ownPid !== null && process.platform === 'linux') {
+        try {
+          if (isLiveGroupMember(pid, ownPid)) continue;
+        } catch (err) {
+          console.error(`Unable to identify scan process ${pid}:`, err);
+        }
+      }
       results.push({ pid, command: match[2].slice(0, 240) });
     }
     return results.slice(0, 10);
@@ -1263,22 +1331,26 @@ app.post('/api/scans', requireAuth, async (req, res) => {
     return;
   }
 
+  const payload = { ...validation.payload, background: false };
   if (activeProcess !== null && activeJob?.status === 'running') {
     res.status(409).json({ error: 'A scan is already running. Wait for it to finish or stop it first.' });
     return;
   }
 
   const maldetBin = await resolveMaldetBinary();
+  if (activeProcess !== null && activeJob?.status === 'running') {
+    res.status(409).json({ error: 'A scan is already running. Wait for it to finish or stop it first.' });
+    return;
+  }
   if (!maldetBin) {
     res.status(503).json({
       error: 'Linux Malware Detect (maldet) is not installed on this host. Review the Ubuntu Setup guide to install it.',
       code: 'MALDET_NOT_INSTALLED',
-      commandPreview: buildCommandPreview(validation.payload, 'maldet', true),
+      commandPreview: buildCommandPreview(payload, 'maldet', false),
     });
     return;
   }
 
-  const { payload } = validation;
   try {
     const stat = fs.statSync(payload.targetPath);
     if (!stat.isDirectory() && !stat.isFile()) {
@@ -1294,6 +1366,7 @@ app.post('/api/scans', requireAuth, async (req, res) => {
   const jobId = crypto.randomUUID();
   const job: ScanJob = {
     id: jobId,
+    pid: null,
     mode: payload.mode,
     targetPath: payload.targetPath,
     recentDays: payload.mode === 'recent' ? payload.recentDays : null,
@@ -1303,6 +1376,7 @@ app.post('/api/scans', requireAuth, async (req, res) => {
     startedAt: new Date().toISOString(),
     completedAt: null,
     status: 'running',
+    stopRequested: false,
     exitCode: null,
     detectedScanId: null,
     stdoutTail: [],
@@ -1316,10 +1390,12 @@ app.post('/api/scans', requireAuth, async (req, res) => {
     const child = spawn(maldetBin, args, {
       shell: false,
       stdio: ['ignore', 'pipe', 'pipe'],
+      detached: process.platform === 'linux',
       windowsHide: true,
     });
 
     activeProcess = child;
+    job.pid = child.pid ?? null;
 
     child.stdout?.on('data', (chunk: Buffer) => {
       pushTail(job.stdoutTail, chunk);
@@ -1338,29 +1414,17 @@ app.post('/api/scans', requireAuth, async (req, res) => {
     });
 
     child.on('error', (err) => {
-      job.status = 'failed';
-      job.errorMessage = err.message;
-      job.completedAt = new Date().toISOString();
-      if (activeProcess === child) {
-        activeProcess = null;
-      }
-      recordCompletedJob(job);
+      finishScan(child, job, null, err.message);
     });
 
     child.on('close', (code) => {
-      job.exitCode = code;
-      job.completedAt = new Date().toISOString();
-      if (job.status === 'running') {
-        // Note: maldet exits 0 cleanly (and sometimes 1/2 when hits found depending on version).
-        job.status = code === 0 ? 'completed' : 'failed';
-        if (code !== 0 && !job.errorMessage) {
-          job.errorMessage = `maldet exited with status code ${code}.`;
-        }
+      if (stopState?.process === child) {
+        stopState.childClosed = true;
+        stopState.exitCode = code;
+        checkStoppingGroup(stopState);
+      } else {
+        finishScan(child, job, code);
       }
-      if (activeProcess === child) {
-        activeProcess = null;
-      }
-      recordCompletedJob(job);
     });
 
     res.status(202).json({ job });
@@ -1377,32 +1441,92 @@ app.post('/api/scans', requireAuth, async (req, res) => {
 
 app.post('/api/scans/:id/stop', requireAuth, (req, res) => {
   const { id } = req.params;
-  if (!activeJob || activeJob.id !== id || !activeProcess) {
+  if (!activeJob || activeJob.id !== id || activeJob.status !== 'running' || !activeProcess) {
     res.status(404).json({ error: 'No running scan matches that job ID.' });
     return;
   }
 
   const proc = activeProcess;
-  activeJob.status = 'stopped';
-  activeJob.errorMessage = 'Stopped by administrator.';
-  activeJob.completedAt = new Date().toISOString();
-
-  try {
-    proc.kill('SIGTERM');
-    setTimeout(() => {
-      if (proc.exitCode === null && !proc.killed) {
-        try {
-          proc.kill('SIGKILL');
-        } catch {
-          // Process already exited
-        }
-      }
-    }, 5000).unref();
-  } catch {
-    // Ignore if already terminated
+  const job = activeJob;
+  if (job.stopRequested) {
+    res.status(409).json({ error: 'This scan is already stopping.' });
+    return;
+  }
+  if (!proc.pid || proc.exitCode !== null || proc.signalCode !== null) {
+    res.status(409).json({ error: 'The scan process has already exited.' });
+    return;
   }
 
-  res.json({ job: activeJob });
+  try {
+    let members: ProcessIdentity[] = [];
+    if (process.platform === 'linux') {
+      members = listLiveGroupMembers(proc.pid);
+      if (!members.some((member) => member.pid === proc.pid)) {
+        res.status(409).json({ error: 'The scan process has already exited.' });
+        return;
+      }
+      process.kill(-proc.pid, 'SIGTERM');
+    } else {
+      if (!proc.kill('SIGTERM')) throw new Error('The scan process could not be signaled.');
+    }
+    job.stopRequested = true;
+    job.errorMessage = null;
+    if (process.platform === 'linux') {
+      const state: StopState = {
+        process: proc, job, groupId: proc.pid, members,
+        childClosed: false, exitCode: null, poller: null, escalation: null, deadline: null,
+      };
+      stopState = state;
+      state.poller = setInterval(() => checkStoppingGroup(state), 250);
+      state.poller.unref();
+      state.escalation = setTimeout(() => {
+        if (stopState !== state) return;
+        const remaining = checkStoppingGroup(state);
+        if (stopState !== state) return;
+        try {
+          if (remaining.length > 0) process.kill(-state.groupId, 'SIGKILL');
+        } catch (err) {
+          if (!(err instanceof Error && 'code' in err && err.code === 'ESRCH')) {
+            const message = err instanceof Error ? err.message : 'Unknown error';
+            finishScan(proc, job, state.exitCode, `Unable to force-stop scan: ${message}`);
+            return;
+          }
+        }
+        state.deadline = setTimeout(() => {
+          if (stopState === state) {
+            finishScan(proc, job, state.exitCode, 'Unable to confirm that the scan and its subprocesses stopped.');
+          }
+        }, 5000);
+        state.deadline.unref();
+      }, 5000);
+      state.escalation.unref();
+    } else {
+      stopTimer = setTimeout(() => {
+        stopTimer = null;
+        if (activeProcess === proc && proc.exitCode === null && proc.signalCode === null) {
+          try {
+            if (!proc.kill('SIGKILL')) throw new Error('The scan process could not be force-stopped.');
+          } catch (err) {
+            const message = err instanceof Error ? err.message : 'Unknown error';
+            job.stopRequested = false;
+            job.errorMessage = `Unable to force-stop scan: ${message}`;
+            console.error(job.errorMessage);
+          }
+        }
+      }, 5000);
+      stopTimer.unref();
+    }
+  } catch (err) {
+    if (err instanceof Error && 'code' in err && err.code === 'ESRCH') {
+      res.status(409).json({ error: 'The scan process has already exited.' });
+      return;
+    }
+    const message = err instanceof Error ? err.message : 'Unknown error';
+    res.status(500).json({ error: `Unable to stop scan: ${message}` });
+    return;
+  }
+
+  res.status(202).json({ job });
 });
 
 app.get('/api/reports', requireAuth, (_req, res) => {

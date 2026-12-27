@@ -58,6 +58,7 @@ export type JobStatus = 'running' | 'completed' | 'stopped' | 'failed';
 
 export interface ScanJob {
   id: string;
+  pid: number | null;
   mode: ScanMode;
   targetPath: string;
   recentDays: number | null;
@@ -67,6 +68,7 @@ export interface ScanJob {
   startedAt: string;
   completedAt: string | null;
   status: JobStatus;
+  stopRequested: boolean;
   exitCode: number | null;
   detectedScanId: string | null;
   stdoutTail: string[];
