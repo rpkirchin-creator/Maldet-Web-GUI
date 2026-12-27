@@ -96,7 +96,7 @@ const SECTION_META: Record<NavSection, { title: string; subtitle: string }> = {
   },
   logs: {
     title: 'Event Log',
-    subtitle: 'Filter and search recent entries from /usr/local/maldetect/event_log.',
+    subtitle: 'Filter and search recent Maldet event log entries.',
   },
   setup: {
     title: 'Ubuntu Setup',

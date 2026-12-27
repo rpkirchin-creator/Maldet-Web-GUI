@@ -25,6 +25,9 @@ export interface HostEnvironment {
   maldetPath: string | null;
   maldetVersion: string | null;
   baseDir: string;
+  sessDir: string;
+  quarantineDir: string;
+  eventLogPath: string;
   clamscanAvailable: boolean;
   yaraAvailable: boolean;
   inotifyAvailable: boolean;

@@ -15,12 +15,12 @@ On startup, Maldet-Web-GUI opens a welcome popup displaying the official `maldet
 
 - **Run Scan** — Launch on-demand (`-a`) and recent-file (`-r`) scans with live CLI preview and runtime `-co` overrides.
 - **Active Scan** — Stream live `stdout`/`stderr` output, elapsed timer, indeterminate progress bar, stop button, background/cron `maldet` process detection (`pgrep`), and session job history.
-- **Scan Reports** — Browse and search reports parsed from `/usr/local/maldetect/sess/session.*`, inspect details, and run `--quarantine`, `--clean`, or `--restore`.
+- **Scan Reports** — Browse and search legacy and TSV session reports, inspect details, and run `--quarantine`, `--clean`, or `--restore`.
 - **Quarantine** — View isolated files and companion `.info` metadata, restore false positives, permanently delete single items, or run typed-confirmation `PURGE` (`--purge`).
 - **Monitor & Updates** — Start/reload/stop real-time `inotify` monitoring (`users` or custom paths), update signatures (`--update-sigs`) or LMD version (`--update-ver`), and submit samples via `--checkout` (with typed confirmation).
 - **Schedule & Cron** — Inspect `/etc/cron.daily/maldet`, `/etc/cron.d/maldet-sigup`, and `/etc/cron.d/maldet-custom`, plus create, edit, or remove a custom scheduled scan.
 - **Config & Ignores** — Edit allowlisted `conf.maldet` settings (preserving comments and unrelated lines) and manage `ignore_paths`, `ignore_sigs`, and `ignore_inotify`.
-- **Event Log** — Filter and search `/usr/local/maldetect/event_log` by tag, keyword, and line limit.
+- **Event Log** — Filter and search the active account's Maldet event log by tag, keyword, and line limit.
 - **Ubuntu Setup** — Live readiness checklist and copyable installation, `.env`, `sudoers`, `systemd`, and SSH tunnel snippets.
 - **Live Activity Indicators** — Top-bar spinner and elapsed clock, sidebar `Running` / `bg` / `Watching` states, button spinners, and dismissible completion/error toasts.
 
@@ -85,6 +85,50 @@ cp .env.example .env
 | `MALDET_BASE_DIR` | `/usr/local/maldetect` | Base directory containing `conf.maldet`, `sess/`, `quarantine/`, `sigs/`, and `event_log`. |
 | `MALDET_BIN` | auto-detected | Optional explicit path to the `maldet` executable (defaults to `PATH` / `/usr/local/sbin/maldet`). |
 | `APP_URL` | optional | Public URL when deployed behind a reverse proxy. |
+
+### Non-root public scanning setup
+
+After installing Maldet from its official source, review the setup script in a
+trusted checkout before running it as root. On Linux, with Node.js 22+ and the
+`acl` package installed, replace `maldetgui` with the non-root account that
+runs the GUI:
+
+```bash
+sudo node scripts/configure-maldet.mjs --user maldetgui
+```
+
+The script enables the system-wide `scan_user_access` setting, creates that
+account's public-scan directories if missing, grants it read access to Maldet
+signatures, and applies the local initialization fixes. It does not expose
+root scan data or install a background service. Modified files are backed up
+in a root-only directory under the Maldet installation. The public audit log
+is user-owned and is not a trusted system audit trail.
+
+The script only supports the tested Maldet 2.0.1 source layout. It refuses
+unrecognized versions or code, symlinked installation paths, and installation
+paths or files that are not root-owned and protected from group/other writes.
+It will not automatically change installation ownership. For a non-default
+installation, supply `--base-dir /absolute/path`.
+
+The GUI uses the account's `pub/<user>/sess`, `pub/<user>/quar`, and
+`pub/<user>/event_log`; it does not display root scan data. Root processes
+continue to use the standard root-owned paths.
+
+### Maldet updates
+
+Automatic Maldet program and signature updates are **not changed**. A program
+update or reinstall can overwrite the local patch, and signature replacements
+can affect permissions. There is no automatic monitor: check the installation
+after updates and regularly if automatic program updates are enabled:
+
+```bash
+sudo node scripts/configure-maldet.mjs --user maldetgui --check
+```
+
+If the check reports that the patch or access needs restoring, rerun the setup
+command above. If it reports an unsupported version or changed source, do not
+force the patch: review and update the script for that version first. The
+check does not guarantee that later updates will remain compatible.
 
 ---
 

@@ -46,11 +46,13 @@ const PORT = Number(process.env.PORT) || 3000;
 const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 
 const BASE_DIR = path.resolve(process.env.MALDET_BASE_DIR?.trim() || '/usr/local/maldetect');
-const SESS_DIR = path.join(BASE_DIR, 'sess');
-const QUARANTINE_DIR = path.join(BASE_DIR, 'quarantine');
+const IS_ROOT = typeof process.geteuid === 'function' && process.geteuid() === 0;
+const PUBLIC_DIR = IS_ROOT ? null : path.join(BASE_DIR, 'pub', os.userInfo().username);
+const SESS_DIR = path.join(PUBLIC_DIR ?? BASE_DIR, 'sess');
+const QUARANTINE_DIR = path.join(PUBLIC_DIR ?? BASE_DIR, PUBLIC_DIR ? 'quar' : 'quarantine');
 const SIGS_DIR = path.join(BASE_DIR, 'sigs');
 const CONF_PATH = path.join(BASE_DIR, 'conf.maldet');
-const EVENT_LOG_PATH = path.join(BASE_DIR, 'event_log');
+const EVENT_LOG_PATH = path.join(PUBLIC_DIR ?? BASE_DIR, 'event_log');
 const INTERNALS_CONF_PATH = path.join(BASE_DIR, 'internals', 'internals.conf');
 const CRON_DAILY_PATH = '/etc/cron.daily/maldet';
 const CRON_SIGUP_PATH = '/etc/cron.d/maldet-sigup';
@@ -474,9 +476,17 @@ function listSessionFilenames(): string[] {
     return [];
   }
   try {
-    return fs
-      .readdirSync(SESS_DIR)
-      .filter((name) => name.startsWith('session.') && SCAN_ID_REGEX.test(name.slice('session.'.length)));
+    const reports = new Map<string, string>();
+    for (const name of fs.readdirSync(SESS_DIR)) {
+      const tsv = name.startsWith('session.tsv.');
+      const prefix = tsv ? 'session.tsv.' : 'session.';
+      if (!name.startsWith(prefix)) continue;
+      const scanId = name.slice(prefix.length);
+      if (SCAN_ID_REGEX.test(scanId) && (tsv || !reports.has(scanId))) {
+        reports.set(scanId, name);
+      }
+    }
+    return [...reports.values()];
   } catch {
     return [];
   }
@@ -766,11 +776,14 @@ async function detectHostEnvironment(): Promise<HostEnvironment> {
   return {
     hostname: os.hostname(),
     platform: `${os.platform()} ${os.release()}`,
-    isRoot: typeof process.getuid === 'function' ? process.getuid() === 0 : false,
+    isRoot: IS_ROOT,
     maldetAvailable: maldetPath !== null,
     maldetPath,
     maldetVersion: readMaldetVersion(maldetPath),
     baseDir: BASE_DIR,
+    sessDir: SESS_DIR,
+    quarantineDir: QUARANTINE_DIR,
+    eventLogPath: EVENT_LOG_PATH,
     clamscanAvailable: clamscanPath !== null,
     yaraAvailable: yaraPath !== null,
     inotifyAvailable: inotifyPath !== null,
@@ -980,6 +993,38 @@ function parseSessionReportFile(scanId: string, fullPath: string, includeDetails
   try {
     const stat = fs.statSync(fullPath);
     const raw = fs.readFileSync(fullPath, 'utf8');
+    if (raw.startsWith('#LMD:v1\t')) {
+      const [header, ...lines] = raw.split(/\r?\n/);
+      const fields = header.split('\t');
+      if (fields.length < 13 || fields[2] !== scanId) return null;
+      const hits: FileHit[] = includeDetails
+        ? lines.filter((line) => line && !line.startsWith('#')).map((line) => {
+            const [signature, filePath, quarantinePath, engine] = line.split('\t');
+            return {
+              engine: engine || 'SIG',
+              signature,
+              filePath: filePath || '',
+              quarantinePath: quarantinePath && quarantinePath !== '-' ? quarantinePath : null,
+              rawLine: line,
+            };
+          })
+        : [];
+      return {
+        scanId,
+        host: fields[3] || os.hostname(),
+        targetPath: fields[4] || 'Not recorded',
+        scanRange: fields[5] && fields[5] !== '-' ? fields[5] : null,
+        startedAt: fields[6] && fields[6] !== '-' ? fields[6] : stat.birthtime.toISOString(),
+        completedAt: fields[7] && fields[7] !== '-' ? fields[7] : stat.mtime.toISOString(),
+        totalFiles: Number.parseInt(fields[10], 10) || 0,
+        totalHits: Number.parseInt(fields[11], 10) || 0,
+        totalCleaned: Number.parseInt(fields[12], 10) || 0,
+        fileSizeBytes: stat.size,
+        modifiedAt: stat.mtime.toISOString(),
+        hits,
+        rawReport: includeDetails ? raw : '',
+      };
+    }
     const kv = parseKeyValuesFromReport(raw);
     const totalFiles = Number.parseInt(kv['TOTAL FILES'] || '0', 10) || 0;
     const totalHits = Number.parseInt(kv['TOTAL HITS'] || '0', 10) || 0;
@@ -1377,7 +1422,7 @@ app.get('/api/reports', requireAuth, (_req, res) => {
   const summaries: ScanReportSummary[] = [];
 
   for (const name of files) {
-    const scanId = name.slice('session.'.length);
+    const scanId = name.slice(name.startsWith('session.tsv.') ? 'session.tsv.'.length : 'session.'.length);
     const fullPath = path.resolve(resolvedSessDir, name);
     if (!fullPath.startsWith(resolvedSessDir + path.sep)) {
       continue;
@@ -1412,7 +1457,10 @@ app.get('/api/reports/:scanId', requireAuth, (req, res) => {
   }
 
   const resolvedSessDir = path.resolve(SESS_DIR);
-  const targetFile = path.resolve(resolvedSessDir, `session.${scanId}`);
+  const tsvFile = path.resolve(resolvedSessDir, `session.tsv.${scanId}`);
+  const targetFile = isReadableFile(tsvFile)
+    ? tsvFile
+    : path.resolve(resolvedSessDir, `session.${scanId}`);
   if (!targetFile.startsWith(resolvedSessDir + path.sep)) {
     res.status(400).json({ error: 'Invalid report path.' });
     return;

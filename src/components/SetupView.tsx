@@ -59,7 +59,7 @@ const STEPS = [
   {
     title: '03. Scope non-root privileges (optional)',
     description:
-      'Avoid running the Express service as root in production. Create a dedicated service account with read access to /usr/local/maldetect/sess and event_log plus tightly scoped sudo rules.',
+      'Avoid running the Express service as root in production. Enable Maldet public scanning and initialize the dedicated service account’s scan directories.',
     code: SUDOERS_CMD,
     copyLabel: 'Copy Sudoers Rule',
   },
@@ -89,17 +89,17 @@ export function SetupView({ environment }: SetupViewProps) {
     {
       label: 'Session reports directory',
       ok: Boolean(environment?.sessReadable),
-      detail: `${environment?.baseDir ?? '/usr/local/maldetect'}/sess`,
+      detail: environment?.sessDir ?? `${environment?.baseDir ?? '/usr/local/maldetect'}/sess`,
     },
     {
       label: 'Quarantine directory',
       ok: Boolean(environment?.quarantineReadable),
-      detail: `${environment?.baseDir ?? '/usr/local/maldetect'}/quarantine`,
+      detail: environment?.quarantineDir ?? `${environment?.baseDir ?? '/usr/local/maldetect'}/quarantine`,
     },
     {
       label: 'Event log readable',
       ok: Boolean(environment?.logReadable),
-      detail: `${environment?.baseDir ?? '/usr/local/maldetect'}/event_log`,
+      detail: environment?.eventLogPath ?? `${environment?.baseDir ?? '/usr/local/maldetect'}/event_log`,
     },
     {
       label: 'conf.maldet access',

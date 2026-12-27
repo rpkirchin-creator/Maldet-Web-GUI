@@ -46,13 +46,13 @@ export function WelcomeModal({
     },
     {
       label: 'Session reports directory',
-      path: `${baseDir}/sess`,
+      path: environment?.sessDir ?? `${baseDir}/sess`,
       ok: Boolean(environment?.sessReadable),
       note: environment?.sessReadable ? `${environment.reportCount} reports` : undefined,
     },
     {
       label: 'Quarantine directory',
-      path: `${baseDir}/quarantine`,
+      path: environment?.quarantineDir ?? `${baseDir}/quarantine`,
       ok: Boolean(environment?.quarantineReadable),
       note: environment?.quarantineReadable
         ? `${environment.quarantineCount} isolated`
@@ -60,7 +60,7 @@ export function WelcomeModal({
     },
     {
       label: 'Event log file',
-      path: `${baseDir}/event_log`,
+      path: environment?.eventLogPath ?? `${baseDir}/event_log`,
       ok: Boolean(environment?.logReadable),
     },
     {

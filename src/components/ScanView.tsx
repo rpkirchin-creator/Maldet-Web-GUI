@@ -163,7 +163,7 @@ export function ScanView({
                   : 'Unavailable'}
             </div>
             <div className="mt-1 truncate font-mono text-xs text-[#8B98AD]">
-              {environment?.baseDir ? `${environment.baseDir}/sess` : '/usr/local/maldetect/sess'}
+              {environment?.sessDir ?? '/usr/local/maldetect/sess'}
             </div>
           </div>
         </div>
