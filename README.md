@@ -26,6 +26,21 @@ On startup, Maldet-Web-GUI opens a welcome popup displaying the official `maldet
 
 ---
 
+<img src="Images/Screenshot from 2026-12-27 09-16-48.png" width="50%" alt="Description of image">
+
+<img src="Images/Screenshot from 2026-12-27 09-17-22.png" width="50%" alt="Description of image">
+
+<img src="Images/Screenshot from 2026-12-27 09-41-24.png" width="50%" alt="Description of image">
+
+<img src="Images/Screenshot from 2026-12-27 09-41-41.png" width="50%" alt="Description of image">
+
+<img src="path/to/your/image.png" width="50%" alt="Description of image">
+
+<img src="Images/Screenshot from 2026-12-27 09-41-56.png" width="50%" alt="Description of image">
+
+
+......
+
 ## Requirements & Dependencies
 
 ### Operating System & System Packages
